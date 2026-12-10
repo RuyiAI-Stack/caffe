@@ -132,7 +132,7 @@ def check_openblas():
         if required == "0.3.34" and any("0.3.25" in name for name in mapped):
             raise RuntimeError(f"system OpenBLAS 0.3.25 is also mapped: {mapped}")
     expected_target = os.environ.get("MODEL_OPENBLAS_TARGET")
-    if expected_target and expected_target not in config:
+    if expected_target and expected_target.upper() not in config.upper():
         raise RuntimeError(f"wrong OpenBLAS core: expected {expected_target}: {config}")
     return {"path": actual_path, "config": config, "threads": threads, "parallel": parallel,
             "sha256": file_hash(actual_path), "mapped_openblas": mapped}
@@ -166,6 +166,7 @@ def perf_window(args=None, scope="task", cpus=""):
         raise ValueError("cgroup mode is supported for perf stat only")
     process = None
     group = parent = None
+    group_created = moved = False
     try:
         target = ["-p", str(os.getpid())]
         prefix = []
@@ -175,7 +176,9 @@ def perf_window(args=None, scope="task", cpus=""):
                 raise RuntimeError("model process was not pinned to the preflight CPU set")
             group = parent / f"yb-model-{os.getpid()}"
             group.mkdir()
+            group_created = True
             (group / "cgroup.procs").write_text(str(os.getpid()) + "\n")
+            moved = True
             target = ["--no-aggr", "--no-big-num", "-a", "-C", cpus,
                       "-G", str(group.relative_to(mount))]
             # The perf controller must not be in the measured child cgroup.
@@ -200,9 +203,10 @@ def perf_window(args=None, scope="task", cpus=""):
                 if process.returncode != 0:
                     raise subprocess.CalledProcessError(process.returncode, args)
         finally:
-            if group is not None:
-                assert parent is not None
-                (parent / "cgroup.procs").write_text(str(os.getpid()) + "\n")
+            if group_created:
+                assert parent is not None and group is not None
+                if moved:
+                    (parent / "cgroup.procs").write_text(str(os.getpid()) + "\n")
                 group.rmdir()
 
 
